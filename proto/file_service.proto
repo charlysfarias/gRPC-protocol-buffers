@@ -8,6 +8,8 @@ service FileService {
   rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
   rpc Upload(stream UploadRequest) returns (TransferStatus);
   rpc Download(DownloadRequest) returns (stream DownloadResponse);
+  // Stream de snapshots: envia o estado inicial e novos snapshots após alterações.
+  rpc WatchFiles(WatchFilesRequest) returns (stream FileListUpdate);
 }
 
 message ListFilesRequest {}
@@ -22,6 +24,13 @@ message ListFilesResponse {
   repeated FileInfo files = 1;
   reserved 2;
   reserved "status";
+}
+
+message WatchFilesRequest {}
+
+message FileListUpdate {
+  repeated FileInfo files = 1;
+  uint64 revision = 2;
 }
 
 message UploadMetadata {

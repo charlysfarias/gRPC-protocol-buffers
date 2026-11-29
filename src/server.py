@@ -85,6 +85,8 @@ class FileService(pb2_grpc.FileServiceServicer):
         self.max_file_size = max_file_size
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.changed = threading.Condition(self.lock)
+        self.revision = 0
         self.index: dict[str, FileEntry] = {}
         self.reserved: set[str] = set()
         self._remove_orphan_temp_files()
@@ -123,6 +125,8 @@ class FileService(pb2_grpc.FileServiceServicer):
             os.replace(temp_path, destination)
             stat = destination.stat()
             self.index[name] = FileEntry(size=stat.st_size, mtime=stat.st_mtime, sha256=sha256)
+            self.revision += 1
+            self.changed.notify_all()
 
     def _lookup(self, name):
         with self.lock:
@@ -158,6 +162,39 @@ class FileService(pb2_grpc.FileServiceServicer):
             total_bytes=total_bytes, duration_ms=elapsed_ms(start),
         )
         return response
+
+    def WatchFiles(self, request, context):
+        """Envia o snapshot inicial e depois um novo snapshot a cada alteração."""
+        peer = context.peer()
+        last_revision = -1
+        log_event(logger, "watch.start", peer=peer)
+        try:
+            while context.is_active():
+                with self.changed:
+                    # O primeiro snapshot é imediato; os seguintes aguardam uma publicação.
+                    self.changed.wait_for(
+                        lambda: self.revision != last_revision or not context.is_active(),
+                        timeout=1.0,
+                    )
+                    if not context.is_active():
+                        break
+                    if self.revision == last_revision:
+                        continue
+                    last_revision = self.revision
+                    snapshot = sorted(
+                        (name, FileEntry(entry.size, entry.mtime, entry.sha256))
+                        for name, entry in self.index.items()
+                    )
+
+                update = pb2.FileListUpdate(revision=last_revision)
+                for name, entry in snapshot:
+                    info = update.files.add(name=name, size_bytes=entry.size)
+                    info.modified_at.FromDatetime(
+                        datetime.fromtimestamp(entry.mtime, tz=timezone.utc)
+                    )
+                yield update
+        finally:
+            log_event(logger, "watch.stop", peer=peer)
 
     def _validate_metadata(self, metadata):
         if not valid_filename(metadata.filename):

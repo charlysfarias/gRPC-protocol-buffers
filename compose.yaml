@@ -1,0 +1,36 @@
+services:
+  server:
+    build: .
+    image: grpc-file-transfer:latest
+    command: ["python", "src/server.py", "--host", "0.0.0.0"]
+    profiles: ["server"]
+    ports:
+      - "50051:50051"
+    environment:
+      FILESERVER_HOST: "0.0.0.0"
+      FILESERVER_PORT: "50051"
+      FILESERVER_STORAGE: "/app/storage"
+      FILESERVER_WORKERS: "20"
+    volumes:
+      - file_storage:/app/storage
+    restart: unless-stopped
+
+  gui:
+    build: .
+    image: grpc-file-transfer:latest
+    command: ["python", "src/gui.py"]
+    profiles: ["client"]
+    environment:
+      DISPLAY: "${DISPLAY:-:0}"
+      FILESERVER_ADDRESS: "${FILESERVER_ADDRESS:-127.0.0.1:50051}"
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+      - ./uploads:/app/uploads:ro
+      - ./downloads:/app/downloads
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    stdin_open: true
+    tty: true
+
+volumes:
+  file_storage:
